@@ -62,7 +62,7 @@ MAR-HUTG/
 
 ```bash
 # 1. Clone the repository
-git clone [https://github.com/](https://github.com/)<your-username>/MAR-HUTG.git
+git clone https://github.com/nikokrisp/MAR-HUTG.git
 cd MAR-HUTG
 
 # 2. Set up Python virtual environment
@@ -115,8 +115,8 @@ If you use this pipeline in your research, please cite:
 ```bibtex
 @misc{mar_hutg_2026,
   title  = {Mutation-Guided Adaptive Routing for Hybrid Unit Test Generation Using Large Language Models, Search-Based Testing, and Symbolic Execution},
-  author = {<Your Name>},
+  author = {Nikokrisp},
   year   = {2026},
-  url    = {[https://github.com/](https://github.com/)<your-username>/MAR-HUTG}
+  url    = {[MAR-HUTG](https://github.com/nikokrisp/MAR-HUTG)}
 }
 ```
