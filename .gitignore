@@ -1,0 +1,18 @@
+# Python
+venv/
+__pycache__/
+*.pyc
+.env
+
+# Java / Maven
+target/
+*.class
+*.jar
+*.exec
+
+# External tools & temp
+tools/
+*.log
+evosuite-report/
+evosuite-tests/
+kex-test/
