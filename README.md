@@ -46,3 +46,77 @@ MAR-HUTG/
 ├── sample-project/         # Maven Java 11 sample project (MSR-UTG)
 ├── requirements.txt        # Python dependencies
 └── README.md
+```
+
+## Prerequisites & Setup
+
+* **OS:** Linux / WSL2 (Ubuntu 24.04 recommended)
+* **Java:** OpenJDK 11 (`java -version`)
+* **Build Tool:** Apache Maven 3.x
+* **Python:** Python 3.12+
+* **External Tools** (place in `~/research/tools/` or update paths in `validator.py`):
+  * [EvoSuite 1.2.0](https://github.com/EvoSuite/evosuite/releases/tag/v1.2.0) (`evosuite-1.2.0.jar`)
+  * [Kex 0.0.8](https://github.com/vorpal-research/kex/releases/tag/v0.0.8) (`kex.py`)
+
+### Installation
+
+```bash
+# 1. Clone the repository
+git clone [https://github.com/](https://github.com/)<your-username>/MAR-HUTG.git
+cd MAR-HUTG
+
+# 2. Set up Python virtual environment
+python3 -m venv venv
+source venv/bin/activate
+pip install -r requirements.txt
+
+# 3. Configure OpenAI API Key
+export OPENAI_API_KEY="your-openai-api-key"
+```
+
+## Quick Start (Sample Project)
+
+Example workflow on `org.example.ConstraintSolverDemo` (contains arithmetic path constraints + boundary conditions):
+
+```bash
+cd sample-project
+mvn clean compile
+
+# 1. Generate baseline tests with EvoSuite (DynaMOSA, no runtime dependency)
+java -jar ~/research/tools/evosuite-1.2.0.jar \
+  -class org.example.ConstraintSolverDemo \
+  -projectCP target/classes \
+  -Dalgorithm=DYNAMOSA \
+  -Dsearch_budget=10 \
+  -Dno_runtime_dependency=true \
+  -Dtest_dir=src/test/java
+
+# 2. Run initial PITest mutation analysis
+mvn test org.pitest:pitest-maven:mutationCoverage \
+  -DtargetClasses=org.example.ConstraintSolverDemo \
+  -DtargetTests=org.example.ConstraintSolverDemo_ESTest
+
+# 3. Run MAR-HUTG iterative hybrid pipeline
+cd ..
+python3 orchestrator/pipeline.py org.example.ConstraintSolverDemo
+```
+
+## Proof-of-Concept Results (Sample Project)
+
+| Class Under Test | Baseline (EvoSuite) | After MAR-HUTG (Kex + GPT-4o) | Routed Path Triggered |
+| :--- | :--- | :--- | :--- |
+| `EligibilityChecker` | Line: 100%, MS: **88%** (7/8) | Line: 100%, MS: **100%** (8/8) | `SURVIVED` → GPT-4o |
+| `ConstraintSolverDemo` | Line: 50%, MS: **11.1%** (1/9) | Line: 100%, MS: **100%** (9/9) | `UNCOVERED` → Kex, `SURVIVED` → GPT-4o |
+
+## Citation
+
+If you use this pipeline in your research, please cite:
+
+```bibtex
+@misc{mar_hutg_2026,
+  title  = {Mutation-Guided Adaptive Routing for Hybrid Unit Test Generation Using Large Language Models, Search-Based Testing, and Symbolic Execution},
+  author = {<Your Name>},
+  year   = {2026},
+  url    = {[https://github.com/](https://github.com/)<your-username>/MAR-HUTG}
+}
+```
