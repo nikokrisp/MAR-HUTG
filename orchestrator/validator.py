@@ -8,11 +8,22 @@ from llm_generator import repair_failed_test
 KEX_HELPER_FILES = {"EqualityUtils.java", "ReflectionUtils.java"}
 
 
+def _remove_compiled_classes(project_dir: str, test_file_rel_path: str) -> None:
+  """Menghapus file .class (beserta inner class) di target/test-classes agar tidak dieksekusi ulang Surefire."""
+  rel_no_ext = test_file_rel_path.replace("src/test/java/", "").removesuffix(".java")
+  class_base = os.path.join(project_dir, "target", "test-classes", rel_no_ext)
+  targets = [f"{class_base}.class", *glob.glob(f"{class_base}$*.class")]
+  for cls_file in targets:
+    if os.path.exists(cls_file):
+      os.remove(cls_file)
+
+
 def run_and_integrate_kex(
     project_dir: str,
     class_name: str,
     output_dir: str = "/tmp/kex-out",
     timeout_sec: int = 120,
+    classpath: str = "target/classes",
 ) -> tuple[int, list[str]]:
   """Menjalankan Kex 0.0.8 dalam concolic mode (tanpa built-in coverage),
 
@@ -25,12 +36,17 @@ def run_and_integrate_kex(
   if os.path.exists(output_dir):
     shutil.rmtree(output_dir)
 
-  kex_script = os.path.expanduser("~/research/tools/kex/kex.py")
+  kex_script = os.environ.get(
+    "KEX_SCRIPT",
+    "/workspace/tools/kex/kex.py"
+    if os.path.exists("/workspace/tools/kex/kex.py")
+    else os.path.expanduser("~/research/tools/kex/kex.py"),
+  )
   cmd = [
       "python3",
       kex_script,
       "-cp",
-      "target/classes",
+      classpath,
       "-t",
       class_name,
       "-m",
@@ -107,7 +123,7 @@ def run_and_integrate_kex(
         else new_cls_name
     )
     proc = subprocess.run(
-        ["mvn", "test", f"-Dtest={test_fqn}"],
+        ["mvn", "-ntp", "test", f"-Dtest={test_fqn}"],
         cwd=project_dir,
         capture_output=True,
         text=True,
@@ -118,6 +134,7 @@ def run_and_integrate_kex(
       print(f"[Kex] LOLOS & terintegrasi: {new_cls_name}")
     else:
       os.remove(dest_file_abs)
+      _remove_compiled_classes(project_dir, dest_file_rel)
       print(f"[Kex] GAGAL (dihapus): {new_cls_name}")
 
   return len(integrated_rel_paths), integrated_rel_paths
@@ -149,7 +166,7 @@ def validate_and_repair_llm_test(
       f.write(current_code)
 
     proc = subprocess.run(
-        ["mvn", "test", f"-Dtest={test_class_fqn}"],
+        ["mvn", "-ntp", "test", f"-Dtest={test_class_fqn}"],
         cwd=project_dir,
         capture_output=True,
         text=True,
@@ -169,4 +186,5 @@ def validate_and_repair_llm_test(
 
   if os.path.exists(test_file_abs):
     os.remove(test_file_abs)
+    _remove_compiled_classes(project_dir, test_file_rel_path)
   return False, current_code

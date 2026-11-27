@@ -1,0 +1,12 @@
+[
+  {
+    "name": "semver4j-48ffbfd1f6",
+    "commit_hash": "48ffbfd1f66c78c43599e64ac3068038caba1766",
+    "patched_commit_hash": "beb7e5d466c708721740f6fe99ca33ca9f4ed9ea",
+    "project_root": "/workspace/datasets/semver4j",
+    "sources_dir": "src/main/java",
+    "binaries_dir": "target/classes",
+    "classpath": "target/classes:/root/.m2/repository/org/junit/jupiter/junit-jupiter/5.9.2/junit-jupiter-5.9.2.jar:/root/.m2/repository/org/junit/jupiter/junit-jupiter-api/5.9.2/junit-jupiter-api-5.9.2.jar:/root/.m2/repository/org/opentest4j/opentest4j/1.2.0/opentest4j-1.2.0.jar:/root/.m2/repository/org/junit/platform/junit-platform-commons/1.9.2/junit-platform-commons-1.9.2.jar:/root/.m2/repository/org/apiguardian/apiguardian-api/1.1.2/apiguardian-api-1.1.2.jar:/root/.m2/repository/org/junit/jupiter/junit-jupiter-params/5.9.2/junit-jupiter-params-5.9.2.jar:/root/.m2/repository/org/junit/jupiter/junit-jupiter-engine/5.9.2/junit-jupiter-engine-5.9.2.jar:/root/.m2/repository/org/junit/platform/junit-platform-engine/1.9.2/junit-platform-engine-1.9.2.jar:/root/.m2/repository/org/assertj/assertj-core/3.24.2/assertj-core-3.24.2.jar:/root/.m2/repository/net/bytebuddy/byte-buddy/1.12.21/byte-buddy-1.12.21.jar:/root/.m2/repository/org/mockito/mockito-core/5.1.1/mockito-core-5.1.1.jar:/root/.m2/repository/net/bytebuddy/byte-buddy-agent/1.12.22/byte-buddy-agent-1.12.22.jar:/root/.m2/repository/org/objenesis/objenesis/3.3/objenesis-3.3.jar",
+    "cut": "org.semver4j.internal.range.processor.XRangeProcessor"
+  }
+]

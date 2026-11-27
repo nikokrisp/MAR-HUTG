@@ -1,0 +1,15 @@
+services:
+  mar-hutg:
+    build: .
+    container_name: mar-hutg-runner
+    tty: true
+    stdin_open: true
+    environment:
+      - OPENAI_API_KEY=${OPENAI_API_KEY}
+      - PYTHONPATH=/workspace/app/orchestrator:/workspace/experiments
+    volumes:
+      - ./:/workspace/app
+      - ../tools:/workspace/tools
+      - ../datasets:/workspace/datasets
+      - ../results:/workspace/results
+      - ~/.m2:/root/.m2
