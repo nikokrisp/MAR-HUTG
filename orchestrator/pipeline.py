@@ -3,7 +3,7 @@ import os
 import subprocess
 import sys
 import time
-from llm_generator import generate_mutation_guided_test, summarize_source_code
+from llm_generator import consume_token_counter, reset_token_counter, generate_mutation_guided_test, summarize_source_code
 from metrics_logger import append_experiment_row
 from router import find_latest_mutations_xml, parse_and_route_mutants
 from validator import _remove_compiled_classes, run_and_integrate_kex, validate_and_repair_llm_test
@@ -99,6 +99,7 @@ def run_hybrid_pipeline(
   )
 
   # Ringkas kode sekali saja di awal untuk menghemat token
+  reset_token_counter()
   code_summary = summarize_source_code(target_class, source_code)
   print(f"=== Ringkasan Kode ({target_class}) ===\n{code_summary}\n")
 
@@ -221,7 +222,7 @@ def run_hybrid_pipeline(
           iteration=iteration,
           project_dir=project_dir,
           mutations_xml_path=xml_path,
-          llm_tokens=0,
+          llm_tokens=consume_token_counter(),
           elapsed_sec=elapsed,
           notes=f"run_{run_id}|" + ";".join(route_notes),
       )
@@ -264,7 +265,7 @@ def run_hybrid_pipeline(
         iteration=iteration,
         project_dir=project_dir,
         mutations_xml_path=updated_xml,
-        llm_tokens=0,
+        llm_tokens=consume_token_counter(),
         elapsed_sec=elapsed,
         notes=f"run_{run_id}|" + ";".join(route_notes),
     )

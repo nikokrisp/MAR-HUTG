@@ -3,6 +3,7 @@ import re
 from openai import OpenAI
 
 DEFAULT_MODEL = "gpt-4o"
+_TOKEN_ACCUMULATOR = 0
 
 
 def _get_client() -> OpenAI:
@@ -16,9 +17,23 @@ def _get_client() -> OpenAI:
   return OpenAI(api_key=api_key)
 
 
+def reset_token_counter() -> None:
+  global _TOKEN_ACCUMULATOR
+  _TOKEN_ACCUMULATOR = 0
+
+
+def consume_token_counter() -> int:
+  global _TOKEN_ACCUMULATOR
+  total = _TOKEN_ACCUMULATOR
+  _TOKEN_ACCUMULATOR = 0
+  return total
+
+
 def _log_token_usage(stage: str, response) -> None:
-  """Mencetak jumlah token input, output, dan total dari respons OpenAI."""
+  """Mencetak dan mengakumulasi jumlah token dari respons OpenAI."""
+  global _TOKEN_ACCUMULATOR
   if response.usage:
+    _TOKEN_ACCUMULATOR += response.usage.total_tokens
     print(
         f"[Token - {stage}] "
         f"Input: {response.usage.prompt_tokens} | "
@@ -77,6 +92,7 @@ def summarize_source_code(
       temperature=0.0,
       messages=[{"role": "user", "content": prompt}],
   )
+  _log_token_usage("Summarize", response)
   return (response.choices[0].message.content or "").strip()
 
 

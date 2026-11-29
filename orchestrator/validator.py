@@ -4,6 +4,7 @@ import re
 import shutil
 import subprocess
 from llm_generator import repair_failed_test
+import xml.etree.ElementTree as ET
 
 KEX_HELPER_FILES = {"EqualityUtils.java", "ReflectionUtils.java"}
 
@@ -16,6 +17,42 @@ def _remove_compiled_classes(project_dir: str, test_file_rel_path: str) -> None:
   for cls_file in targets:
     if os.path.exists(cls_file):
       os.remove(cls_file)
+      
+      
+def _prune_failing_methods(
+    project_dir: str, test_file_abs: str, test_class_fqn: str
+) -> int:
+  """Menonaktifkan hanya metode @Test yang gagal berdasarkan laporan Surefire XML."""
+  report_xml = os.path.join(
+      project_dir, "target", "surefire-reports", f"TEST-{test_class_fqn}.xml"
+  )
+  if not os.path.exists(report_xml) or not os.path.exists(test_file_abs):
+    return 0
+
+  tree = ET.parse(report_xml)
+  failed_methods = [
+      tc.attrib["name"]
+      for tc in tree.getroot().findall("testcase")
+      if tc.find("failure") is not None or tc.find("error") is not None
+  ]
+  if not failed_methods:
+    return 0
+
+  with open(test_file_abs, "r", encoding="utf-8") as f:
+    content = f.read()
+
+  pruned = 0
+  for method in failed_methods:
+    pattern = rf"@Test(?:\([^)]*\))?\s+(public\s+void\s+{re.escape(method)}\s*\()"
+    content, count = re.subn(
+        pattern, r"// [Pruned failing oracle]\n  \1", content
+    )
+    pruned += count
+
+  if pruned > 0:
+    with open(test_file_abs, "w", encoding="utf-8") as f:
+      f.write(content)
+  return pruned
 
 
 def run_and_integrate_kex(
@@ -161,6 +198,7 @@ def validate_and_repair_llm_test(
   )
   current_code = candidate_test_code
 
+  last_output = ""
   for attempt in range(max_retries + 1):
     with open(test_file_abs, "w", encoding="utf-8") as f:
       f.write(current_code)
@@ -174,17 +212,46 @@ def validate_and_repair_llm_test(
     if proc.returncode == 0:
       return True, current_code
 
+    last_output = proc.stdout + "\n" + proc.stderr
     if attempt < max_retries:
-      error_excerpt = (proc.stdout + "\n" + proc.stderr)[-1500:]
       current_code = repair_failed_test(
           class_name=class_name,
           source_code=source_code,
           failed_test_code=current_code,
-          error_log=error_excerpt,
+          error_log=last_output[-1500:],
           code_summary=code_summary,
       )
 
+  # Jika bukan compilation error: arsipkan versi utuh untuk fault reproduction,
+  # lalu pangkas hanya metode yang gagal agar metode yang lolos tetap masuk PITest
+  is_compile_err = "COMPILATION ERROR" in last_output
+  if os.path.exists(test_file_abs) and not is_compile_err:
+    rel_inside_test = test_file_rel_path.replace("src/test/java/", "", 1)
+    cand_path = os.path.join(
+        project_dir, "src", "test_bug_candidates", rel_inside_test
+    )
+    os.makedirs(os.path.dirname(cand_path), exist_ok=True)
+    shutil.copy2(test_file_abs, cand_path)
+    print(f"[FaultCandidate] Diarsipkan untuk evaluasi patched: {cand_path}")
+
+    pruned = _prune_failing_methods(project_dir, test_file_abs, test_class_fqn)
+    if pruned > 0:
+      recheck = subprocess.run(
+          ["mvn", "-ntp", "test", f"-Dtest={test_class_fqn}"],
+          cwd=project_dir,
+          capture_output=True,
+          text=True,
+      )
+      if recheck.returncode == 0:
+        with open(test_file_abs, "r", encoding="utf-8") as f:
+          pruned_code = f.read()
+        print(
+            f"[ExeFilter] Memangkas {pruned} metode gagal; "
+            f"metode lolos pada {test_class_fqn} tetap dipertahankan."
+        )
+        return True, pruned_code
+
   if os.path.exists(test_file_abs):
     os.remove(test_file_abs)
-    _remove_compiled_classes(project_dir, test_file_rel_path)
+  _remove_compiled_classes(project_dir, test_file_rel_path)
   return False, current_code
