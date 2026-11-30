@@ -37,7 +37,7 @@ def _run_mvn_test_stable(
     repeats: int = 3,
     clean_jacoco_last: bool = False,
 ) -> tuple[bool, str]:
-  """Memastikan test lolos `repeats` (default 3) kali eksekusi berturut-turut (Subbab C)."""
+  """Memastikan test lolos `repeats` (default 3) kali eksekusi berturut-turut."""
   last_output = ""
   for run_idx in range(repeats):
     pom_path = os.path.join(project_dir, "pom.xml")
@@ -78,7 +78,7 @@ def _run_mvn_test_stable(
 def _adjust_assertions_to_actual(
     project_dir: str, test_file_abs: str, test_class_fqn: str
 ) -> int:
-  """Menyesuaikan assertion yang masih gagal ke keluaran asli program (Subbab C)."""
+  """Menyesuaikan assertion yang masih gagal ke keluaran asli program."""
   report_xml = os.path.join(
       project_dir, "target", "surefire-reports", f"TEST-{test_class_fqn}.xml"
   )
@@ -217,7 +217,7 @@ def run_and_integrate_kex(
     stability_runs: int = 3,
     iter_tag: str = "i1",
 ) -> tuple[int, list[str], dict[str, int | float]]:
-  """Menjalankan Kex 0.0.8 mode concolic per method target (Table 1 & Subbab C).
+  """Menjalankan Kex 0.0.8 mode concolic per method target.
 
   Hanya kasus uji yang lolos 3x eksekusi DAN mengeksekusi baris mutasi target
   (diperiksa via JaCoCo) yang diteruskan ke valid test pool P.
@@ -322,7 +322,7 @@ def run_and_integrate_kex(
       print(f"[Kex] GAGAL validasi {stability_runs}x (dihapus): {new_cls_name}")
       continue
 
-    # Cek keterjangkauan baris mutasi target melalui JaCoCo (Subbab C)
+    # Cek keterjangkauan baris mutasi target melalui JaCoCo
     if target_lines:
       covered = parse_jacoco_covered_lines(project_dir, class_name)
       hit = covered & target_lines
@@ -356,7 +356,7 @@ def validate_and_repair_llm_test(
 ) -> tuple[bool, str, dict[str, int | float]]:
   """Validasi kandidat test LLM: kompilasi, repair maks [r] kali, penyesuaian assertion
 
-  ke keluaran asli, dan verifikasi lulus 3x eksekusi (Subbab C & Fig. 1 Tahap 5).
+  ke keluaran asli, dan verifikasi lulus 3x eksekusi.
   """
   test_file_abs = os.path.join(project_dir, test_file_rel_path)
   os.makedirs(os.path.dirname(test_file_abs), exist_ok=True)
@@ -404,7 +404,7 @@ def validate_and_repair_llm_test(
 
   # Jika bukan galat kompilasi:
   # 1) Arsipkan kandidat asli untuk evaluasi fault reproduction (opsional)
-  # 2) Sesuaikan assertion gagal ke keluaran asli program (Subbab C)
+  # 2) Sesuaikan assertion gagal ke keluaran asli program
   # 3) Pangkas metode yang masih gagal agar metode valid tetap dipertahankan
   is_compile_err = "COMPILATION ERROR" in last_output
   if os.path.exists(test_file_abs) and not is_compile_err:

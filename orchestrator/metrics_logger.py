@@ -141,7 +141,7 @@ def parse_pitest_metrics(
     equiv_mutants: int = 0,
     equiv_ids: set[str] | None = None,
 ) -> dict[str, int | float]:
-  """Membaca mutations.xml sesuai pemetaan Subbab C (NON_VIABLE dikeluarkan) + MS*."""
+  """Membaca mutations.xml sesuai pemetaan dimana NON_VIABLE dikeluarkan dan MS* dihitung."""
   if not mutations_xml_path or not os.path.exists(mutations_xml_path):
     return {
         "mutation_score_pct": 0.0,

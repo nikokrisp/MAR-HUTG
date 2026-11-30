@@ -180,7 +180,7 @@ def run_batch(
         t0_eval = time.perf_counter() - t_eval0
         t0_elapsed = t0_sbst + t0_eval
 
-        # 2. Kriteria (ii) Subbab B: pastikan T0 menyisakan >= 1 uncovered atau survived
+        # 2. pastikan T0 menyisakan >= 1 uncovered atau survived
         init_xml = find_latest_mutations_xml(project_dir)
         init_routed = parse_and_route_mutants(init_xml, target_class=cut)
         if not init_routed["UNCOVERED"] and not init_routed["SURVIVED"]:
@@ -236,7 +236,7 @@ def run_batch(
       finally:
         shutil.rmtree(snap_dir, ignore_errors=True)
 
-    # 4. Mode B1: EvoSuite dengan search budget setara median total waktu eksekusi P (Subbab D)
+    # 4. Mode B1: EvoSuite dengan search budget setara median total waktu eksekusi P
     if "B1" in modes and valid_run_seeds:
       b1_budget = (
           max(budget_sec, int(round(statistics.median(p_total_times))))

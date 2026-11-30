@@ -2,7 +2,7 @@ import glob
 import os
 import xml.etree.ElementTree as ET
 
-# Pemetaan status PIT sesuai Subbab C:
+# Pemetaan status PIT:
 # killed = {KILLED, TIMED_OUT, MEMORY_ERROR, RUN_ERROR}, NON_VIABLE dikeluarkan.
 KILLED_STATUSES = {"KILLED", "TIMED_OUT", "MEMORY_ERROR", "RUN_ERROR"}
 EXCLUDED_STATUSES = {"NON_VIABLE"}

@@ -4,7 +4,7 @@ import re
 from openai import OpenAI
 
 DEFAULT_MODEL = "gpt-4o-2024-08-06"
-MAX_MUTANTS_PER_PROMPT = 5
+MAX_MUTANTS_PER_PROMPT = 5 # menghindari konteks panjang serta dibatasi berdasarkan arahan penelitian
 _TOKEN_ACCUMULATOR = 0
 _CALL_ACCUMULATOR = 0
 FENCE = "`" * 3
@@ -15,7 +15,7 @@ def _get_client() -> OpenAI:
   if not api_key:
     raise EnvironmentError(
         "OPENAI_API_KEY belum diatur. Jalankan: export"
-        ' OPENAI_API_KEY="sk-proj-..."'
+        ' OPENAI_API_KEY= [API Key Anda] atau setel di file .env.'
     )
   return OpenAI(api_key=api_key)
 
@@ -193,7 +193,7 @@ def judge_equivalent_mutants(
     survived_mutants: list[dict],
     model: str = DEFAULT_MODEL,
 ) -> set[str]:
-  """Menyaring survived mutant ekuivalen per batch maks 5 mutant (Subbab C).
+  """Menyaring survived mutant ekuivalen per batch berdasarkan konstanta MAX_MUTANTS_PER_PROMPT.
 
   Returns:
     Himpunan mutant ID yang dinilai ekuivalen (tidak dikirim ke generator, tetap dihitung).
@@ -265,7 +265,7 @@ def generate_mutation_guided_test(
     model: str = DEFAULT_MODEL,
     temperature: float = 0.0,
 ) -> str:
-  """Membangkitkan kelas JUnit 4 per method dengan maks 5 mutant per prompt (stateless)."""
+  """Membangkitkan kelas JUnit 4 per method dengan maks {MAX_MUTANTS_PER_PROMPT} mutant per prompt (stateless)."""
   client = _get_client()
   batch = target_mutants[:MAX_MUTANTS_PER_PROMPT]
   target_lines = [int(m.get("line_number", 0)) for m in batch]

@@ -335,7 +335,7 @@ def run_hybrid_pipeline(
     prev_ms = curr_ms
     prev_uncovered_cnt = len(uncovered)
 
-    # Penyaringan mutan ekuivalen pada survived mutant sebelum routing ke LLM (Subbab C)
+    # Penyaringan mutan ekuivalen pada survived mutant sebelum routing ke LLM
     if survived and mode in {"P", "B3"}:
       unscreened = [m for m in survived if m["id"] not in equiv_cache]
       if unscreened:
