@@ -18,3 +18,4 @@ evosuite-tests/
 kex-test/
 results/
 *.csv
+orchestrator/analyze_results.py

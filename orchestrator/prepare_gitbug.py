@@ -33,13 +33,12 @@ def extract_cut_from_patch(patch_text: str) -> str | None:
 
 
 def inject_maven_plugins(pom_path: str) -> None:
-  """Menyuntikkan JaCoCo, PITest (+JUnit 5), JUnit 4, dan Vintage Engine ke pom.xml."""
+  """Menyuntikkan JaCoCo 0.8.12, PITest 1.15.8 (+JUnit 5), JUnit 4, dan Vintage Engine."""
   ET.register_namespace("", POM_NS)
   tree = ET.parse(pom_path)
   root = tree.getroot()
   ns = {"m": POM_NS}
 
-  # 1. Inject test dependencies (JUnit 4 + Vintage Engine)
   deps = root.find("m:dependencies", ns)
   if deps is None:
     deps = ET.SubElement(root, f"{{{POM_NS}}}dependencies")
@@ -63,7 +62,6 @@ def inject_maven_plugins(pom_path: str) -> None:
           </dependency>""")
       )
 
-  # 2. Inject build plugins (JaCoCo + PITest)
   build = root.find("m:build", ns)
   if build is None:
     build = ET.SubElement(root, f"{{{POM_NS}}}build")
@@ -124,10 +122,16 @@ def inject_maven_plugins(pom_path: str) -> None:
 
 
 def prepare_dataset(
-    bugs_dir: str, out_projects_dir: str, manifest_out: str, limit: int
+    bugs_dir: str,
+    out_projects_dir: str,
+    manifest_out: str,
+    limit: int,
+    max_per_repo: int = 2,
 ) -> None:
   os.makedirs(out_projects_dir, exist_ok=True)
   manifest: list[dict] = []
+  repo_counts: dict[str, int] = {}
+  seen_repo_cuts: set[tuple[str, str]] = set()
 
   for json_file in sorted(glob.glob(os.path.join(bugs_dir, "*.json"))):
     if len(manifest) >= limit:
@@ -143,6 +147,12 @@ def prepare_dataset(
       cut = extract_cut_from_patch(bug.get("bug_patch", ""))
 
       if not (repo and clone_url and buggy_commit and cut):
+        continue
+
+      # Batasi maksimal [k] CUT per repositori & hindari duplikasi CUT identik pada repo sama
+      if repo_counts.get(repo, 0) >= max_per_repo:
+        continue
+      if (repo, cut) in seen_repo_cuts:
         continue
 
       short_hash = buggy_commit[:10]
@@ -169,7 +179,9 @@ def prepare_dataset(
             proj_dir, "src", "main", "java", cut.replace(".", "/") + ".java"
         )
         if not os.path.exists(pom_path) or not os.path.exists(cut_src):
-          print(f"[SKIP] {put_name}: bukan single-module Maven atau CUT tidak ditemukan.")
+          print(
+              f"[SKIP] {put_name}: bukan single-module Maven atau CUT tidak ditemukan."
+          )
           shutil.rmtree(proj_dir, ignore_errors=True)
           continue
 
@@ -180,10 +192,8 @@ def prepare_dataset(
           shutil.move(dev_tests, backup_tests)
         os.makedirs(dev_tests, exist_ok=True)
 
-        # Suntikkan JaCoCo, PITest, dan JUnit 4 + Vintage Engine
         inject_maven_plugins(pom_path)
 
-        # Verifikasi kompilasi JDK 11
         comp = subprocess.run(
             ["mvn", "-ntp", "clean", "test-compile"],
             cwd=proj_dir,
@@ -196,7 +206,6 @@ def prepare_dataset(
           shutil.rmtree(proj_dir, ignore_errors=True)
           continue
 
-        # Bangun classpath dependensi penuh
         cp_tmp = "/tmp/gitbug_cp.txt"
         subprocess.run(
             [
@@ -216,6 +225,7 @@ def prepare_dataset(
         full_cp = f"target/classes:{deps_cp}" if deps_cp else "target/classes"
         manifest.append({
             "name": put_name,
+            "repository": repo,
             "commit_hash": buggy_commit,
             "patched_commit_hash": patched_commit,
             "project_root": proj_dir,
@@ -224,7 +234,12 @@ def prepare_dataset(
             "classpath": full_cp,
             "cut": cut,
         })
-        print(f"[OK] {put_name} lolos JDK 11 ({len(manifest)}/{limit})")
+        repo_counts[repo] = repo_counts.get(repo, 0) + 1
+        seen_repo_cuts.add((repo, cut))
+        print(
+            f"[OK] {put_name} lolos JDK 11 "
+            f"(repo {repo_counts[repo]}/{max_per_repo}, total {len(manifest)}/{limit})"
+        )
       except Exception as e:
         print(f"[SKIP] {put_name}: error -> {e}")
         shutil.rmtree(proj_dir, ignore_errors=True)
@@ -232,7 +247,10 @@ def prepare_dataset(
   os.makedirs(os.path.dirname(os.path.abspath(manifest_out)), exist_ok=True)
   with open(manifest_out, "w", encoding="utf-8") as out:
     json.dump(manifest, out, indent=2)
-  print(f"\nSelesai: {len(manifest)} subjek siap di {manifest_out}")
+  print(
+      f"\nSelesai: {len(manifest)} subjek dari {len(repo_counts)} repositori "
+      f"siap di {manifest_out}"
+  )
 
 
 if __name__ == "__main__":
@@ -247,5 +265,12 @@ if __name__ == "__main__":
       "--out", default="/workspace/app/benchmarks/benchmarks_gitbug.json"
   )
   parser.add_argument("--limit", type=int, default=5)
+  parser.add_argument("--max-per-repo", type=int, default=2)
   args = parser.parse_args()
-  prepare_dataset(args.bugs_dir, args.projects_dir, args.out, args.limit)
+  prepare_dataset(
+      args.bugs_dir,
+      args.projects_dir,
+      args.out,
+      args.limit,
+      max_per_repo=args.max_per_repo,
+  )

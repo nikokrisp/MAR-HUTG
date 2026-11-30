@@ -1,13 +1,16 @@
+import json
 import os
 import re
 from openai import OpenAI
 
-DEFAULT_MODEL = "gpt-4o"
+DEFAULT_MODEL = "gpt-4o-2024-08-06"
+MAX_MUTANTS_PER_PROMPT = 5
 _TOKEN_ACCUMULATOR = 0
+_CALL_ACCUMULATOR = 0
+FENCE = "`" * 3
 
 
 def _get_client() -> OpenAI:
-  """Menginisialisasi klien OpenAI dengan validasi OPENAI_API_KEY."""
   api_key = os.environ.get("OPENAI_API_KEY")
   if not api_key:
     raise EnvironmentError(
@@ -17,21 +20,33 @@ def _get_client() -> OpenAI:
   return OpenAI(api_key=api_key)
 
 
-def reset_token_counter() -> None:
-  global _TOKEN_ACCUMULATOR
+def reset_llm_counters() -> None:
+  global _TOKEN_ACCUMULATOR, _CALL_ACCUMULATOR
   _TOKEN_ACCUMULATOR = 0
+  _CALL_ACCUMULATOR = 0
+
+
+def consume_llm_counters() -> tuple[int, int]:
+  """Mengembalikan (total_tokens, total_calls) lalu mereset kedua penghitung."""
+  global _TOKEN_ACCUMULATOR, _CALL_ACCUMULATOR
+  tokens, calls = _TOKEN_ACCUMULATOR, _CALL_ACCUMULATOR
+  _TOKEN_ACCUMULATOR = 0
+  _CALL_ACCUMULATOR = 0
+  return tokens, calls
+
+
+def reset_token_counter() -> None:
+  reset_llm_counters()
 
 
 def consume_token_counter() -> int:
-  global _TOKEN_ACCUMULATOR
-  total = _TOKEN_ACCUMULATOR
-  _TOKEN_ACCUMULATOR = 0
-  return total
+  tokens, _ = consume_llm_counters()
+  return tokens
 
 
 def _log_token_usage(stage: str, response) -> None:
-  """Mencetak dan mengakumulasi jumlah token dari respons OpenAI."""
-  global _TOKEN_ACCUMULATOR
+  global _TOKEN_ACCUMULATOR, _CALL_ACCUMULATOR
+  _CALL_ACCUMULATOR += 1
   if response.usage:
     _TOKEN_ACCUMULATOR += response.usage.total_tokens
     print(
@@ -40,13 +55,10 @@ def _log_token_usage(stage: str, response) -> None:
         f"Output: {response.usage.completion_tokens} | "
         f"Total: {response.usage.total_tokens}"
     )
-    
+
 
 def strip_java_comments(source_code: str) -> str:
-  """Menghapus komentar Java (// dan /* ... */) sambil mempertahankan jumlah baris
-
-  agar nomor baris dari laporan PITest (mutations.xml) tetap akurat.
-  """
+  """Menghapus komentar Java sambil mempertahankan jumlah baris agar nomor baris PIT akurat."""
   pattern = (
       r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|//[^\n]*|/\*[\s\S]*?\*/'
   )
@@ -61,53 +73,101 @@ def strip_java_comments(source_code: str) -> str:
 
 
 def extract_java_code(response_text: str) -> str:
-  """Mengekstrak blok kode Java dari respons markdown LLM."""
   match = re.search(r"```(?:java)?\s*(.*?)```", response_text, re.DOTALL)
   if match:
     return match.group(1).strip()
   return response_text.strip()
 
 
-def summarize_source_code(
-    class_name: str,
+def _number_lines(code: str, start_line: int = 1) -> str:
+  return "\n".join(
+      f"L{idx}: {line}"
+      for idx, line in enumerate(code.splitlines(), start=start_line)
+  )
+
+
+def extract_method_context(
     source_code: str,
-    model: str = DEFAULT_MODEL,
+    class_name: str,
+    method_name: str | None,
+    target_lines: list[int],
 ) -> str:
-  """Tahap preprocessing (code summarization) untuk merangkum tujuan kelas,
+  """Mengekstrak header kelas + body method target dengan nomor baris asli.
 
-  format/batasan input, dan kondisi batas dari kode tanpa komentar.
+  Jika batas method tidak dapat diisolasi secara pasti, fallback ke seluruh kelas bernomor.
   """
-  client = _get_client()
   clean_code = strip_java_comments(source_code)
+  lines = clean_code.splitlines()
+  if not method_name or not target_lines:
+    return _number_lines(clean_code)
 
-  prompt = (
-      "Summarize the following Java class in 2-3 concise sentences for unit"
-      " test generation. State its intended functionality, input constraints,"
-      f" and boundary conditions (`{class_name}`). Do not output code.\n\n"
-      f"```java\n{clean_code}\n```"
-  )
+  simple_cls = class_name.split(".")[-1]
+  search_name = simple_cls if method_name == "<init>" else method_name
 
-  response = client.chat.completions.create(
-      model=model,
-      temperature=0.0,
-      messages=[{"role": "user", "content": prompt}],
-  )
-  _log_token_usage("Summarize", response)
-  return (response.choices[0].message.content or "").strip()
+  # Lacak kedalaman kurung kurawal per baris
+  depths: list[int] = []
+  depth = 0
+  for ln in lines:
+    depths.append(depth)
+    depth += ln.count("{") - ln.count("}")
+
+  min_t = max(1, min(target_lines))
+  max_t = min(len(lines), max(target_lines))
+
+  # Cari baris awal method target di atas min_t (pada kedalaman kelas = 1)
+  start_idx: int | None = None
+  for idx in range(min_t - 1, -1, -1):
+    if depths[idx] == 1 and re.search(
+        rf"\b{re.escape(search_name)}\s*\(", lines[idx]
+    ):
+      start_idx = idx
+      break
+
+  if start_idx is None:
+    return _number_lines(clean_code)
+
+  # Cari baris penutup method saat kedalaman kembali ke 1
+  end_idx = start_idx
+  entered = False
+  cur_depth = depths[start_idx]
+  for idx in range(start_idx, len(lines)):
+    cur_depth += lines[idx].count("{") - lines[idx].count("}")
+    if "{" in lines[idx]:
+      entered = True
+    end_idx = idx
+    if entered and cur_depth <= 1:
+      break
+
+  if end_idx + 1 < max_t:
+    return _number_lines(clean_code)
+
+  # Kumpulkan header (package, import, deklarasi kelas & field pada kedalaman <= 1)
+  header_lines: list[str] = []
+  for idx, ln in enumerate(lines):
+    if idx >= start_idx:
+      break
+    if depths[idx] == 0 or (
+        depths[idx] == 1 and "{" not in ln and not ln.strip().endswith(")")
+    ):
+      if ln.strip():
+        header_lines.append(f"L{idx + 1}: {ln}")
+
+  method_block = [
+      f"L{idx + 1}: {lines[idx]}" for idx in range(start_idx, end_idx + 1)
+  ]
+  return "\n".join(header_lines + ["// ... target method ..."] + method_block)
 
 
 def format_mutation_feedback(
-    survived_mutants: list[dict],
+    mutants: list[dict],
     source_code: str,
 ) -> str:
-  """Memformat daftar mutant dari router.py disertai baris kode sumber yang dimutasi."""
-  if not survived_mutants:
-    return "No surviving mutants provided."
+  if not mutants:
+    return "No target mutants provided."
 
-  source_lines = source_code.splitlines()
+  source_lines = strip_java_comments(source_code).splitlines()
   entries = []
-
-  for idx, m in enumerate(survived_mutants, start=1):
+  for idx, m in enumerate(mutants, start=1):
     line_num = int(m.get("line_number", 0))
     code_line = ""
     if 1 <= line_num <= len(source_lines):
@@ -118,40 +178,107 @@ def format_mutation_feedback(
         f"{idx}. Line {line_num} | Method: `{m.get('mutated_method', '')}` | "
         f"Status: `{m.get('status', 'SURVIVED')}` | "
         f"Operator: `{operator_short}` | "
-        f"Description: {m.get('description', '')}"
+        f"Mutation: {m.get('description', '')}"
     )
     if code_line:
-      entry += f"\n   Mutated statement: `{code_line}`"
+      entry += f"\n   Original statement (L{line_num}): `{code_line}`"
     entries.append(entry)
 
   return "\n".join(entries)
+
+
+def judge_equivalent_mutants(
+    class_name: str,
+    source_code: str,
+    survived_mutants: list[dict],
+    model: str = DEFAULT_MODEL,
+) -> set[str]:
+  """Menyaring survived mutant ekuivalen per batch maks 5 mutant (Subbab C).
+
+  Returns:
+    Himpunan mutant ID yang dinilai ekuivalen (tidak dikirim ke generator, tetap dihitung).
+  """
+  if not survived_mutants:
+    return set()
+
+  client = _get_client()
+  equiv_ids: set[str] = set()
+
+  for i in range(0, len(survived_mutants), MAX_MUTANTS_PER_PROMPT):
+    batch = survived_mutants[i : i + MAX_MUTANTS_PER_PROMPT]
+    methods = {m.get("mutated_method", "") for m in batch}
+    method_name = next(iter(methods)) if len(methods) == 1 else None
+    target_lines = [int(m.get("line_number", 0)) for m in batch]
+    context_code = extract_method_context(
+        source_code, class_name, method_name, target_lines
+    )
+    feedback = format_mutation_feedback(batch, source_code)
+
+    prompt = (
+        f"# Equivalent Mutant Analysis for `{class_name}`\n"
+        "Determine whether each surviving mutant below is semantically "
+        "EQUIVALENT to the original program for ALL possible inputs.\n"
+        "Be conservative: mark a mutant as equivalent ONLY if no valid input "
+        "can ever cause an observable behavioral difference.\n\n"
+        f"## Source Context (with line numbers):\n{FENCE}java\n{context_code}\n{FENCE}\n\n"
+        f"## Candidate Surviving Mutants:\n{feedback}\n\n"
+        'Return ONLY a JSON object in the exact format: {"equivalent_indices": [1, ...]} '
+        "(use an empty list [] if none are equivalent)."
+    )
+
+    response = client.chat.completions.create(
+        model=model,
+        temperature=0.0,
+        messages=[
+            {
+                "role": "system",
+                "content": (
+                    "You are an expert Java program analysis researcher. "
+                    "Output strictly valid JSON only."
+                ),
+            },
+            {"role": "user", "content": prompt},
+        ],
+    )
+    _log_token_usage("EquivJudge", response)
+    raw = (response.choices[0].message.content or "").strip()
+    match = re.search(r"\{.*\}", raw, re.DOTALL)
+    if match:
+      try:
+        parsed = json.loads(match.group(0))
+        for idx in parsed.get("equivalent_indices", []):
+          if isinstance(idx, int) and 1 <= idx <= len(batch):
+            equiv_ids.add(batch[idx - 1]["id"])
+      except json.JSONDecodeError:
+        pass
+
+  return equiv_ids
 
 
 def generate_mutation_guided_test(
     class_name: str,
     source_code: str,
     existing_tests: str,
-    survived_mutants: list[dict],
+    target_mutants: list[dict],
     test_class_name: str | None = None,
-    code_summary: str | None = None,
+    method_name: str | None = None,
     model: str = DEFAULT_MODEL,
     temperature: float = 0.0,
 ) -> str:
-  """Menghasilkan kelas unit test JUnit 4 menggunakan struktur dialog multi-peran
-
-  (system -> user [CUT + summary] -> assistant [existing tests] -> user [mutants]).
-  """
+  """Membangkitkan kelas JUnit 4 per method dengan maks 5 mutant per prompt (stateless)."""
   client = _get_client()
-  clean_code = strip_java_comments(source_code)
+  batch = target_mutants[:MAX_MUTANTS_PER_PROMPT]
+  target_lines = [int(m.get("line_number", 0)) for m in batch]
+  method_context = extract_method_context(
+      source_code, class_name, method_name, target_lines
+  )
+  feedback_block = format_mutation_feedback(batch, source_code)
+
   simple_name = class_name.split(".")[-1]
   target_test_cls = test_class_name or f"{simple_name}_LLMTest"
 
-  summary_text = (
-      code_summary.strip()
-      if code_summary is not None
-      else summarize_source_code(class_name, clean_code, model=model)
-  )
-  feedback_block = format_mutation_feedback(survived_mutants, clean_code)
+  # Batasi potongan existing tests agar konteks tetap ringkas namun memberi contoh pemakaian CUT
+  existing_snippet = existing_tests[:4000]
 
   system_prompt = (
       "You are an expert Java software testing engineer specializing in "
@@ -159,38 +286,34 @@ def generate_mutation_guided_test(
       "single complete, compilable Java test class wrapped in ```java ... ```."
   )
 
-  initial_user_prompt = f"""# Unit Test Context for `{class_name}`
-## Source Code Summary:
-{summary_text}
+  user_prompt = f"""# Mutation-Guided Unit Test Generation for `{class_name}`
+## Target Method Context (with original line numbers):
+{FENCE}java
+{method_context}
+{FENCE}
 
-## Class Under Test (`{class_name}`, without comments):
-```java
-{clean_code}
-```"""
+## Existing Tests (CUT usage examples — do NOT duplicate):
+{FENCE}java
+{existing_snippet}
+{FENCE}
 
-  mutation_followup_prompt = f"""The existing test suite above already covers parts of `{class_name}`, but failed to kill the following surviving mutants:
-
-## Surviving Mutants (Mutation Feedback):
+## Target Mutants to Kill (max {MAX_MUTANTS_PER_PROMPT}):
 {feedback_block}
 
 ## Task & Rules:
-Generate a NEW JUnit 4 test class named `{target_test_cls}` in the same package as `{class_name}` containing ONLY new `@Test` methods specifically designed to kill the surviving mutants above.
-- All tests must strictly use **JUnit 4** (`org.junit.Test`, `org.junit.Assert.*`).
-- Do NOT use `@Before` or `@After` test methods.
-- Do NOT repeat tests that already exist in the previous test suite.
-- Make each `@Test` method atomic, deterministic, and independent.
-- In case of mocking, use Mockito, but do not mock simple data or pure logic unnecessarily.
-- Name all test methods according to the template `[MethodUnderTest][Scenario]Test` using English letters only.
-- Output ONLY the complete Java code for `{target_test_cls}` inside ```java ... ``` blocks."""
+Generate a NEW JUnit 4 test class named `{target_test_cls}` in the same package as `{class_name}` containing ONLY new `@Test` methods specifically designed to kill the target mutants above on the ORIGINAL code.
+- Use strictly **JUnit 4** (`org.junit.Test`, `org.junit.Assert.*`).
+- Do NOT use `@Before` or `@After`.
+- Make each `@Test` method atomic, deterministic, and independent (must pass identically across repeated runs).
+- Ensure expected values strictly match the behavior of the ORIGINAL source code above.
+- Output ONLY the complete Java code for `{target_test_cls}` inside {FENCE}java ... {FENCE} blocks."""
 
   response = client.chat.completions.create(
       model=model,
       temperature=temperature,
       messages=[
           {"role": "system", "content": system_prompt},
-          {"role": "user", "content": initial_user_prompt},
-          {"role": "assistant", "content": f"```java\n{existing_tests}\n```"},
-          {"role": "user", "content": mutation_followup_prompt},
+          {"role": "user", "content": user_prompt},
       ],
   )
   _log_token_usage("Generate", response)
@@ -198,13 +321,9 @@ Generate a NEW JUnit 4 test class named `{target_test_cls}` in the same package 
 
 
 def _classify_maven_error(error_log: str) -> str:
-  """Membedakan kesalahan kompilasi/sintaks dan kegagalan assertion/runtime."""
   if "COMPILATION ERROR" in error_log or "cannot find symbol" in error_log:
     return "COMPILATION"
   return "ASSERTION_OR_RUNTIME"
-
-
-FENCE = "`" * 3
 
 
 def repair_failed_test(
@@ -212,15 +331,19 @@ def repair_failed_test(
     source_code: str,
     failed_test_code: str,
     error_log: str,
-    code_summary: str | None = None,
+    method_name: str | None = None,
+    target_lines: list[int] | None = None,
     model: str = DEFAULT_MODEL,
 ) -> str:
-  """Memperbaiki kandidat unit test yang gagal pada tahap validasi Maven
-
-  dengan strategi khusus untuk Compilation Error vs Assertion/Runtime Error.
-  """
+  """Memperbaiki kandidat test yang gagal kompilasi atau eksekusi (stateless, temperature=0)."""
   client = _get_client()
-  clean_code = strip_java_comments(source_code)
+  context_code = (
+      extract_method_context(
+          source_code, class_name, method_name, target_lines or []
+      )
+      if method_name and target_lines
+      else _number_lines(strip_java_comments(source_code))
+  )
   error_type = _classify_maven_error(error_log)
 
   if error_type == "COMPILATION":
@@ -232,21 +355,16 @@ def repair_failed_test(
   else:
     repair_directive = (
         "This is an **Assertion/Runtime Error** against the original program."
-        " Trace the original source code carefully and fix the expected oracle"
-        " values or invalid inputs so every `@Test` passes on the original"
-        " program while keeping strong assertions."
+        " Trace the original source code carefully and adjust expected oracle"
+        " values or inputs so every `@Test` passes deterministically on the"
+        " original program while preserving strong assertions."
     )
-
-  summary_block = (
-      f"## Behavior Summary:\n{code_summary.strip()}\n\n" if code_summary else ""
-  )
 
   prompt = (
       f"# JUnit 4 Test Repair ({error_type})\n"
       f"{repair_directive}\n\n"
-      f"{summary_block}"
-      f"## Original Source Code (`{class_name}`):\n"
-      f"{FENCE}java\n{clean_code}\n{FENCE}\n\n"
+      f"## Original Source Context (`{class_name}`):\n"
+      f"{FENCE}java\n{context_code}\n{FENCE}\n\n"
       f"## Failing Test Class:\n"
       f"{FENCE}java\n{failed_test_code}\n{FENCE}\n\n"
       f"## Maven Compiler / Surefire Error Log:\n"
