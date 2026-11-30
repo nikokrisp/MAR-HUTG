@@ -40,29 +40,27 @@ Instead of running these techniques blindly in parallel, **MAR-HUTG** uses **PIT
 
 ```mermaid
 flowchart TD
-    A["Class Under Test (CUT)"] --> B["1. Initial SBST (T₀)<br/>EvoSuite 1.2.0 (DynaMOSA, seed=1101)"]
-    B --> C["2. Mutation & Coverage Analysis<br/>Maven: PITest (mutations.xml) + JaCoCo"]
-    C --> D{"Stop Condition?<br/>100% MS / Converged /<br/>Iter = 4"}
+    A[Class Under Test] --> B[1. Initial SBST<br/>EvoSuite]
+    B --> C[2. Evaluate<br/>PITest + JaCoCo]
+    C --> D{Done?<br/>100% MS / Converged}
 
-    D -- Yes --> Z["Final Test Suite (T_final)<br/>+ 39-Column CSV Metrics"]
-    D -- No --> E["3. Diagnostic Router (router.py)<br/>Partition Live Mutants (Mode P)"]
+    D -- Yes --> Z[Final Test Suite<br/>& CSV Metrics]
+    D -- No --> E[3. Diagnostic Router]
 
-    E -- "KILLED" --> K["Skip (Already Detected)"]
-    E -- "NO_COVERAGE (UNCOVERED)" --> F["4a. Symbolic Execution Route<br/>Kex 0.0.8 (Concolic Mode, 0 Tokens)"]
-    E -- "SURVIVED" --> G["4b. LLM Route (GPT-4o, temp=0.0)<br/>Code Summary + Mutation Feedback"]
+    E -- UNCOVERED --> F[4a. Symbolic Execution<br/>Kex 0.0.8]
+    E -- SURVIVED --> G[4b. LLM + Repair<br/>GPT-4o]
 
-    F --> H["5. Validation & Stability Filter<br/>Maven Compile + 3x ExeFilter + Kill Check"]
-    G --> I["5. Validation & Repair Loop<br/>Maven Test + Auto-Repair (--max-repair)<br/>+ 3x ExeFilter + Kill Check"]
+    F --> H[5. Validate & Filter<br/>Maven 3x + Kill Check]
+    G --> H
 
-    H --> J["6. Suite Merge & Seeded SBST<br/>T_(i+1) = T_i ∪ ΔT_i → EvoSuite Seeded Feedback"]
-    I --> J
-    J --> C
+    H --> I[6. Merge & Seeded EvoSuite]
+    I --> C
 
-    style B fill:#e1f5fe,stroke:#0288d1,color:#000
-    style F fill:#fff3e0,stroke:#f57c00,color:#000
-    style G fill:#fce4ec,stroke:#c2185b,color:#000
-    style J fill:#e8f5e9,stroke:#388e3c,color:#000
-    style Z fill:#ede7f6,stroke:#512da8,color:#000
+    style B fill:#e3f2fd,stroke:#1e88e5,color:#000
+    style F fill:#fff3e0,stroke:#fb8c00,color:#000
+    style G fill:#fce4ec,stroke:#d81b60,color:#000
+    style I fill:#e8f5e9,stroke:#43a047,color:#000
+    style Z fill:#ede7f6,stroke:#5e35b1,color:#000
 ```
 
 1. **Initial Test Suite Generation ($T_0$):** EvoSuite 1.2.0 (`DynaMOSA`, `-Dno_runtime_dependency=true`) generates a pure JUnit 4 baseline test suite with a fixed random seed (`seed=1101`).
